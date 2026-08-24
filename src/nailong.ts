@@ -11,6 +11,13 @@ const TABLE: string[] = [
 
 const REVERSE = new Map<string, number>(TABLE.map((ch, i) => [ch, i]));
 
+export function isNailongLanguage(text: string): boolean {
+  for (const ch of text) {
+    if (REVERSE.has(ch)) return true;
+  }
+  return false;
+}
+
 export function encodeToNailong(text: string, haCount?: number): string {
   const zwc = bytesToZwc(new TextEncoder().encode(text));
   if (zwc.length === 0) return "";

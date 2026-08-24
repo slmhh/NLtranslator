@@ -1,5 +1,5 @@
 import "./style.css";
-import { encodeToNailong, decodeFromNailong } from "./nailong";
+import { encodeToNailong, decodeFromNailong, isNailongLanguage } from "./nailong";
 
 const app = document.querySelector<HTMLDivElement>("#app")!;
 
@@ -156,6 +156,12 @@ function applyDirection() {
   refreshStats();
 }
 
+function setDirection(next: Direction) {
+  if (direction === next) return;
+  direction = next;
+  applyDirection();
+}
+
 function parseHaCount(): number | null | undefined {
   const raw = haInput.value.trim();
   if (!raw) return undefined;
@@ -272,5 +278,11 @@ document.querySelector("#btn-copy")!.addEventListener("click", async () => {
   }
   showToast("已复制到剪贴板", "success");
 });
+source.addEventListener("paste", (event) => {
+  const text = event.clipboardData?.getData("text") ?? "";
+  if (!text) return;
+  setDirection(isNailongLanguage(text) ? "toNatural" : "toNailong");
+});
 
 applyDirection();
+
