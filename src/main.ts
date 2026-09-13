@@ -1,6 +1,6 @@
 import "./style.css";
 import { encodeToNailong, decodeFromNailong, isNailongLanguage } from "./nailong";
-import { encodeWav, floatToInt16, embedPayload } from "./audio-stego";
+import { encodeWav, floatToInt16, embedPayload, parseWav, extractPayload } from "./audio-stego";
 
 const app = document.querySelector<HTMLDivElement>("#app")!;
 
@@ -56,6 +56,12 @@ app.innerHTML = `
       </section>
     </main>
 
+    <section class="audio-decode">
+      <p class="audio-decode-text">🎧 收到一段奶龙音频？上传它，还原藏在声音里的悄悄话</p>
+      <button id="btn-upload" class="btn btn-ghost" type="button">⬆ 上传音频解码</button>
+      <input id="file-audio" class="hidden" type="file" accept=".wav,audio/wav" />
+    </section>
+
     <div id="toast" class="toast" role="alert" aria-live="polite"></div>
 
     <section class="usage">
@@ -86,6 +92,8 @@ const downloadBtn = document.querySelector<HTMLButtonElement>("#btn-download")!;
 const toast = document.querySelector<HTMLDivElement>("#toast")!;
 const haInput = document.querySelector<HTMLInputElement>("#ha-count")!;
 const encodeTip = document.querySelector<HTMLParagraphElement>("#encode-tip")!;
+const uploadBtn = document.querySelector<HTMLButtonElement>("#btn-upload")!;
+const fileInput = document.querySelector<HTMLInputElement>("#file-audio")!;
 
 let direction: Direction = "toNailong";
 let toastTimer: number | undefined;
@@ -325,27 +333,58 @@ swapBtn.addEventListener("click", () => {
   applyDirection();
 });
 
-document.querySelector("#btn-translate")!.addEventListener("click", () => {
+function runTranslate(): boolean {
   encodeTip.textContent = "";
   const text = source.value;
   if (!text.trim()) {
     setOutput("");
-    return;
+    return false;
   }
   if (direction === "toNailong") {
     const count = parseHaCount();
     if (count === null) {
       encodeTip.textContent = "哈的数量需为 2~300 的整数，留空则使用默认数量";
-      return;
+      return false;
     }
     setOutput(encodeToNailong(text, count));
-    return;
+    return true;
   }
   try {
     setOutput(decodeFromNailong(text));
+    return true;
   } catch {
     setOutput("");
     showToast("翻译失败，奶龙语的语法有误哦");
+    return false;
+  }
+}
+
+translateBtn.addEventListener("click", () => {
+  runTranslate();
+});
+
+uploadBtn.addEventListener("click", () => fileInput.click());
+
+fileInput.addEventListener("change", async () => {
+  const file = fileInput.files?.[0];
+  fileInput.value = "";
+  if (!file) return;
+  let text: string | null = null;
+  try {
+    const buffer = await file.arrayBuffer();
+    const { samples } = parseWav(buffer);
+    text = extractPayload(samples);
+  } catch {
+    text = null;
+  }
+  if (!text) {
+    showToast("这段音频里没有找到隐藏信息");
+    return;
+  }
+  setDirection("toNatural");
+  source.value = text;
+  if (runTranslate()) {
+    showToast("已从音频中还原出隐藏信息", "success");
   }
 });
 
