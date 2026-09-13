@@ -82,6 +82,13 @@ test("容量边界：恰好装下成功，少 1 个采样点抛 RangeError", () 
   assert.throws(() => embedPayload(new Int16Array(need - 1), payload), RangeError);
 });
 
+test("载荷超过 2B 长度字段上限时抛出 RangeError", () => {
+  const payload = "x".repeat(70000);
+  assert.equal(new TextEncoder().encode(payload).length, 70000);
+  assert.ok(payloadCapacity(600000) >= 70000);
+  assert.throws(() => embedPayload(new Int16Array(600000), payload), RangeError);
+});
+
 test("嵌入只改变最低位（听感不变）", () => {
   const samples = new Int16Array(4800);
   for (let i = 0; i < samples.length; i++) samples[i] = ((i * 104729) % 65536) - 32768;

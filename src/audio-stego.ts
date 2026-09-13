@@ -120,6 +120,9 @@ export function payloadCapacity(sampleCount: number): number {
 
 export function embedPayload(samples: Int16Array, payload: string): Int16Array {
   const data = new TextEncoder().encode(payload);
+  if (data.length > 0xffff) {
+    throw new RangeError("载荷超过 64KB 长度上限");
+  }
   const bitsNeeded = (HEADER_SIZE + data.length) * 8;
   if (bitsNeeded > samples.length) {
     throw new RangeError("载荷超出音频容量");
