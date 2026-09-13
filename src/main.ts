@@ -1,5 +1,6 @@
 import "./style.css";
 import { encodeToNailong, decodeFromNailong, isNailongLanguage } from "./nailong";
+import { encodeWav, floatToInt16, embedPayload } from "./audio-stego";
 
 const app = document.querySelector<HTMLDivElement>("#app")!;
 
@@ -34,7 +35,10 @@ app.innerHTML = `
       <section class="panel">
         <div class="label-row">
           <label id="output-label" class="label" for="output">奶龙语言</label>
-          <button id="btn-sound" class="sound-btn" type="button" title="播放读音">▶ 读音</button>
+          <div class="sound-group">
+            <button id="btn-sound" class="sound-btn" type="button" title="播放读音">▶ 读音</button>
+            <button id="btn-download" class="sound-btn" type="button" title="下载带隐写的音频">⬇ 下载</button>
+          </div>
         </div>
         <textarea id="output" class="textarea textarea-display" rows="6" spellcheck="false" readonly
           placeholder="翻译结果会显示在这里……"></textarea>
@@ -78,6 +82,7 @@ const outputLabel = document.querySelector<HTMLLabelElement>("#output-label")!;
 const swapBtn = document.querySelector<HTMLButtonElement>("#btn-swap")!;
 const translateBtn = document.querySelector<HTMLButtonElement>("#btn-translate")!;
 const soundBtn = document.querySelector<HTMLButtonElement>("#btn-sound")!;
+const downloadBtn = document.querySelector<HTMLButtonElement>("#btn-download")!;
 const toast = document.querySelector<HTMLDivElement>("#toast")!;
 const haInput = document.querySelector<HTMLInputElement>("#ha-count")!;
 const encodeTip = document.querySelector<HTMLParagraphElement>("#encode-tip")!;
@@ -186,54 +191,130 @@ function hashString(text: string): number {
   return hash;
 }
 
-let currentAudio: HTMLAudioElement | null = null;
+const SAMPLE_RATE = 48000;
 
-function playSoundAt(urls: string[], start: number, tried: number) {
-  if (tried >= urls.length) {
-    showToast("读音播放失败");
-    return;
+async function decodeMp3ToInt16(
+  mp3Buffer: ArrayBuffer,
+): Promise<{ samples: Int16Array; channels: number }> {
+  const ctx = new OfflineAudioContext(2, 1, SAMPLE_RATE);
+  const audioBuffer = await ctx.decodeAudioData(mp3Buffer);
+  const channels = audioBuffer.numberOfChannels;
+  const length = audioBuffer.length;
+  const interleaved = new Float32Array(length * channels);
+  for (let c = 0; c < channels; c++) {
+    const data = audioBuffer.getChannelData(c);
+    for (let i = 0; i < length; i++) {
+      interleaved[i * channels + c] = data[i];
+    }
   }
-  const index = (start + tried) % urls.length;
-  currentAudio?.pause();
-  const audio = new Audio(urls[index]);
-  currentAudio = audio;
-  let settled = false;
-  const markPlaying = () => {
-    soundBtn.classList.add("playing");
-    soundBtn.textContent = "♪ 播放中";
-  };
-  const clearPlaying = () => {
-    soundBtn.classList.remove("playing");
-    soundBtn.textContent = "▶ 读音";
-  };
-  const fail = () => {
-    if (settled) return;
-    settled = true;
-    clearPlaying();
-    playSoundAt(urls, start, tried + 1);
-  };
-  audio.onerror = fail;
-  audio.play()
-    .then(() => {
-      if (settled) return;
-      markPlaying();
-      audio.onended = clearPlaying;
-    })
-    .catch(fail);
+  return { samples: floatToInt16(interleaved), channels };
 }
 
-soundBtn.addEventListener("click", () => {
-  if (!output.value) {
-    showToast("翻译结果为空，先翻译点什么吧");
-    return;
+function currentNailongText(): string | null {
+  const text = direction === "toNailong" ? output.value : source.value;
+  if (!text || !isNailongLanguage(text)) return null;
+  return text;
+}
+
+async function generateStegoWav(): Promise<{ blob: Blob; filename: string } | null> {
+  const text = currentNailongText();
+  if (!text) {
+    showToast("先翻译出奶龙语再生成音频");
+    return null;
   }
   const urls = Object.values(soundUrls);
   if (urls.length === 0) {
-    showToast("没有可播放的声音");
-    return;
+    showToast("没有可用的音频素材");
+    return null;
   }
-  const base = source.value || output.value;
-  playSoundAt(urls, hashString(base) % urls.length, 0);
+  const start = hashString(source.value || output.value) % urls.length;
+  for (let i = 0; i < urls.length; i++) {
+    const url = urls[(start + i) % urls.length];
+    try {
+      const mp3 = await (await fetch(url)).arrayBuffer();
+      const { samples, channels } = await decodeMp3ToInt16(mp3);
+      const embedded = embedPayload(samples, text);
+      const wav = encodeWav(embedded, SAMPLE_RATE, channels);
+      const hex = hashString(text).toString(16).padStart(8, "0");
+      return { blob: new Blob([wav], { type: "audio/wav" }), filename: `nailong-${hex}.wav` };
+    } catch (error) {
+      if (error instanceof RangeError) continue;
+      throw error;
+    }
+  }
+  showToast("内容太长，放不进去，试试更短的文本");
+  return null;
+}
+
+let currentAudio: HTMLAudioElement | null = null;
+let currentAudioUrl: string | null = null;
+
+function stopCurrentAudio() {
+  if (currentAudio) {
+    currentAudio.onended = null;
+    currentAudio.onerror = null;
+    currentAudio.pause();
+    currentAudio = null;
+  }
+  if (currentAudioUrl) {
+    URL.revokeObjectURL(currentAudioUrl);
+    currentAudioUrl = null;
+  }
+  soundBtn.classList.remove("playing");
+  soundBtn.textContent = "▶ 读音";
+}
+
+function playStegoBlob(blob: Blob) {
+  stopCurrentAudio();
+  const url = URL.createObjectURL(blob);
+  currentAudioUrl = url;
+  const audio = new Audio(url);
+  currentAudio = audio;
+  audio.onended = stopCurrentAudio;
+  audio.onerror = stopCurrentAudio;
+  audio
+    .play()
+    .then(() => {
+      soundBtn.classList.add("playing");
+      soundBtn.textContent = "♪ 播放中";
+    })
+    .catch(() => {
+      stopCurrentAudio();
+      showToast("读音播放失败");
+    });
+}
+
+soundBtn.addEventListener("click", async () => {
+  if (soundBtn.disabled) return;
+  soundBtn.disabled = true;
+  try {
+    const stego = await generateStegoWav();
+    if (stego) playStegoBlob(stego.blob);
+  } catch {
+    showToast("读音播放失败");
+  } finally {
+    soundBtn.disabled = false;
+  }
+});
+
+downloadBtn.addEventListener("click", async () => {
+  if (downloadBtn.disabled) return;
+  downloadBtn.disabled = true;
+  try {
+    const stego = await generateStegoWav();
+    if (!stego) return;
+    const url = URL.createObjectURL(stego.blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = stego.filename;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast("音频已下载", "success");
+  } catch {
+    showToast("音频生成失败");
+  } finally {
+    downloadBtn.disabled = false;
+  }
 });
 
 swapBtn.addEventListener("click", () => {
