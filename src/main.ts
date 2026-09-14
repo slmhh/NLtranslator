@@ -56,8 +56,8 @@ app.innerHTML = `
       </section>
     </main>
 
-    <section class="audio-decode">
-      <p class="audio-decode-text">🎧 收到一段奶龙音频？上传它，还原藏在声音里的悄悄话</p>
+    <section id="audio-decode" class="audio-decode">
+      <p id="audio-decode-text" class="audio-decode-text">🎧 收到一段奶龙音频？上传它，还原藏在声音里的悄悄话</p>
       <button id="btn-upload" class="btn btn-ghost" type="button">⬆ 上传音频解码</button>
       <input id="file-audio" class="hidden" type="file" accept=".wav,audio/wav" />
     </section>
@@ -95,6 +95,8 @@ const haInput = document.querySelector<HTMLInputElement>("#ha-count")!;
 const encodeTip = document.querySelector<HTMLParagraphElement>("#encode-tip")!;
 const uploadBtn = document.querySelector<HTMLButtonElement>("#btn-upload")!;
 const fileInput = document.querySelector<HTMLInputElement>("#file-audio")!;
+const audioDecode = document.querySelector<HTMLElement>("#audio-decode")!;
+const audioDecodeText = document.querySelector<HTMLParagraphElement>("#audio-decode-text")!;
 
 let direction: Direction = "toNailong";
 let toastTimer: number | undefined;
@@ -366,10 +368,10 @@ translateBtn.addEventListener("click", () => {
 
 uploadBtn.addEventListener("click", () => fileInput.click());
 
-fileInput.addEventListener("change", async () => {
-  const file = fileInput.files?.[0];
-  fileInput.value = "";
-  if (!file) return;
+const DROP_HINT = "🎧 松开即可解码，帮你还原声音里的悄悄话";
+const DEFAULT_HINT = audioDecodeText.textContent ?? "";
+
+async function handleAudioFile(file: File) {
   let text: string | null = null;
   try {
     const buffer = await file.arrayBuffer();
@@ -387,6 +389,49 @@ fileInput.addEventListener("change", async () => {
   if (runTranslate()) {
     showToast("已从音频中还原出隐藏信息", "success");
   }
+}
+
+fileInput.addEventListener("change", () => {
+  const file = fileInput.files?.[0];
+  fileInput.value = "";
+  if (file) void handleAudioFile(file);
+});
+
+let dragDepth = 0;
+
+function isFileDrag(event: DragEvent): boolean {
+  return event.dataTransfer?.types.includes("Files") ?? false;
+}
+
+function setDropHint(active: boolean) {
+  audioDecode.classList.toggle("dragover", active);
+  audioDecodeText.textContent = active ? DROP_HINT : DEFAULT_HINT;
+}
+
+audioDecode.addEventListener("dragenter", (event) => {
+  if (!isFileDrag(event)) return;
+  event.preventDefault();
+  dragDepth++;
+  setDropHint(true);
+});
+
+audioDecode.addEventListener("dragover", (event) => {
+  if (!isFileDrag(event)) return;
+  event.preventDefault();
+});
+
+audioDecode.addEventListener("dragleave", () => {
+  dragDepth = Math.max(0, dragDepth - 1);
+  if (dragDepth === 0) setDropHint(false);
+});
+
+audioDecode.addEventListener("drop", (event) => {
+  if (!isFileDrag(event)) return;
+  event.preventDefault();
+  dragDepth = 0;
+  setDropHint(false);
+  const file = event.dataTransfer?.files?.[0];
+  if (file) void handleAudioFile(file);
 });
 
 document.querySelector("#btn-copy")!.addEventListener("click", async () => {
